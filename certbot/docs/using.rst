@@ -340,6 +340,8 @@ dns-dnscale_            Y    N    DNS Authenticator for DNScale
 dns-feno_               Y    N    DNS Authentication using the FENO (feno.no) API for .no domains
 dns-enum_               Y    N    DNS Authentication using enum DNS
 dns-hosttech_           Y    N    DNS Authentication using the Hosttech DNS API
+dns-nicmanager_         Y    N    DNS Authentication using the nicmanager AnycastDNS API
+dns-connbyte_           Y    N    DNS Authentication using the ConnByte DNS API
 ======================= ==== ==== =================================================================
 
 .. _haproxy: https://github.com/greenhost/certbot-haproxy
@@ -381,6 +383,8 @@ dns-hosttech_           Y    N    DNS Authentication using the Hosttech DNS API
 .. _dns-feno: https://github.com/mrerikcodes/certbot-dns-feno
 .. _dns-enum: https://github.com/enumco/certbot-dns-enum
 .. _dns-hosttech: https://github.com/bunkerity/certbot-dns-hosttech
+.. _dns-nicmanager: https://github.com/jp1337/certbot-dns-nicmanager
+.. _dns-connbyte: https://github.com/SteffenBarthel/certbot-dns-connbyte
 
 If you're interested, you can also :ref:`write your own plugin <dev-plugin>`.
 
@@ -500,9 +504,25 @@ RSA and ECDSA keys
 
 Certbot supports two certificate private key algorithms: ``rsa`` and ``ecdsa``.
 
-As of version 2.0.0, Certbot defaults to ECDSA ``secp256r1`` (P-256) certificate private keys
-for all new certificates. Existing certificates will continue to renew using their existing key
-type, unless a key type change is requested.
+As of version 5.11.0, Certbot defaults to ECDSA ``secp384r1`` (P-384)
+certificate private keys for all new certificates. For most users, new
+certificates and certificate renewals will automatically switch to using P-384.
+If you don't want to wait for your certificates to renew automatically, you can
+run ``certbot renew --force-renewal``, though you may run into rate limits. If for
+some reason you need to keep using P-256 keys, you can specify that curve with
+any of certbot's commands using ``--elliptic-curve secp256r1``. Existing RSA
+certificates will continue to renew using RSA.
+
+.. warning:: If your P-256 certificate was initially issued with ``--reuse-key``
+   set, ``certbot renew`` will reuse that insecure key. To migrate your certificate
+   to a more secure P-384 key while retaining your key's ``reuse_key`` setting, you
+   have two options:
+
+   1. If ALL of your certificates use ``--reuse-key``, you can migrate them all at once by manually running ``certbot renew --force-renewal --reuse-key --new-key --elliptic-curve secp384r1``
+
+   2. If only some of your certificates use ``--reuse-key``, you'll need to run the invocation above for each certificate along with ``--cert-name YOUR_CERT_NAME``. You can get a list of your certificate names with ``certbot certificates``.
+
+   Be mindful that running ``certbot certonly`` generally will not retain a key's settings (e.g. ``reuse_key``), so if you use ``certbot certonly``, be sure to enumerate settings you want to retain as CLI options.
 
 The type of key used by Certbot can be controlled through the ``--key-type`` option.
 You can use the ``--elliptic-curve`` option to control the curve used in ECDSA
@@ -584,8 +604,7 @@ If you need to delete a certificate, use the ``delete`` subcommand.
 
 Certbot does not automatically revoke a certificate before deleting it. If you're no longer using a certificate and don't
 plan to use it anywhere else, you may want to follow the instructions in `Revoking certificates`_ instead. Generally, there's
-no need to revoke a certificate if its private key has not been compromised, but you may still receive expiration emails
-from Let's Encrypt unless you revoke.
+no need to revoke a certificate if its private key has not been compromised.
 
 .. note:: Do not manually delete certificate files from inside ``/etc/letsencrypt/``. Always use the ``delete`` subcommand.
 
@@ -713,13 +732,16 @@ Prior to certbot 3.2.0, hooks in directories were only run when certificates
 were renewed with the ``renew`` subcommand, but as of 3.2.0, they are run for
 any subcommand.
 
-Hooks specified in the command line, :ref:`configuration file
-<config-file>`, or :ref:`renewal configuration files <renewal-config-file>` are
-run as usual after running all hooks in these directories. One minor exception
-to this is if a hook specified elsewhere is simply the path to an executable
-file in the hook directory of the same type (e.g. your pre-hook is the path to
-an executable in ``/etc/letsencrypt/renewal-hooks/pre``), the file is not run a
-second time. You can stop Certbot from automatically running executables found
+For each hook type, Certbot runs the directory hooks first. During
+``certbot renew``, it then looks for a hook on the command line, then in the
+:ref:`global configuration file (cli.ini) <config-file>`, and finally in the
+:ref:`certificate's renewal configuration file <renewal-config-file>`. It runs
+the command from the first source that defines the hook.
+
+If that command is the same path as a directory hook of the same type,
+Certbot skips the duplicate. A deploy hook still runs once for each
+certificate successfully renewed.
+You can stop Certbot from automatically running executables found
 in these directories by including ``--no-directory-hooks`` on the command line.
 
 More information about hooks can be found by running
@@ -771,8 +793,9 @@ only those domains, rather than replacing the original certificate.
 When run with a set of domains corresponding to an existing certificate,
 the ``certonly`` command attempts to renew that specific certificate.
 
-Please note that the CA will send notification emails to the address
-you provide if you do not renew certificates that are about to expire.
+Whether you receive certificate expiration emails depends on your CA.
+Let's Encrypt `no longer sends expiration emails
+<https://letsencrypt.org/2025/06/26/expiration-notification-service-has-ended/>`_.
 
 Certbot is working hard to improve the renewal process, and we
 apologize for any inconvenience you encounter in integrating these
